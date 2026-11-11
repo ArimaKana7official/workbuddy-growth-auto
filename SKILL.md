@@ -31,7 +31,7 @@ read_when:
    /v2/report 裸数组、accept 锁定三态），打完做语法检查。
 6. 用技能包 scripts/gen_tokens.py 从我本机登录态静默生成令牌库
    （token 绝不能显示在对话或日志里），然后只读试跑 --query 验证连通。
-7. 手动完整试跑一次（WB_DAILY_NO_REAL_DESKTOP=1，--gap 2.0），给我看报告。
+7. 手动完整试跑一次：python 技能包 scripts/run_daily.py（内置凭据自愈），给我看报告。
 8. 试跑成功后，创建每天凌晨 1:00 的定时任务：提示词使用 SKILL.md 的
    「定时任务提示词模板」整段内容，并结合「PC 限定任务流程」一节。
    创建前把任务计划展示给我确认。
@@ -42,7 +42,8 @@ read_when:
 
 | 层 | 工具 | 覆盖 |
 |---|---|---|
-| 1. 主流程 | 社区脚本 [WorkBuddy-Daily](https://github.com/mryuanxiaojun/WorkBuddy-Daily)（已打补丁） | Token 续期、签到、云端/事件类任务、小程序 Sequential_Tasks 链、领奖、真实余额查询 |
+| 0. 自愈 | scripts/run_daily.py（本技能） | 自动检测凭据失效，从本机客户端登录态重新提取令牌并重试 |
+| 1. 主流程 | 社区脚本 [WorkBuddy-Daily](https://github.com/mryuanxiaojun/WorkBuddy-Daily)（已打补丁），经 `scripts/run_daily.py` 包装运行 | Token 续期、签到、云端/事件类任务、小程序 Sequential_Tasks 链、领奖、真实余额查询 |
 | 2. 辅助 | totorosir-workbuddy-score 技能（buddy_station.py） | 幂等签到、猫猫旅行先领后派、活动口径积分 |
 | 3. 兜底 | scripts/ui_helper.py（本技能） | 「PC 限定」等必须真实客户端动作的任务 |
 
@@ -67,8 +68,8 @@ grep -n "exec(\|eval(\|subprocess\|os.system\|__import__\|pickle" WorkBuddy-Dail
 # 4. 从本机登录态静默生成令牌库（token 不落对话日志）
 python scripts/gen_tokens.py <WorkBuddy-Daily目录>
 
-# 5. 只读试跑，验证凭据与接口连通
-WB_DAILY_NO_REAL_DESKTOP=1 python WorkBuddy-Daily/workbuddy_daily.py --query
+# 5. 只读试跑，验证凭据与接口连通（run_daily.py 已内置自愈）
+python scripts/run_daily.py --daily-dir <WorkBuddy-Daily目录> --query
 ```
 
 ## 必打补丁（原版脚本的 3 个坑，已实测）
@@ -91,14 +92,38 @@ WB_DAILY_NO_REAL_DESKTOP=1 python WorkBuddy-Daily/workbuddy_daily.py --query
    识别服务端 `"task locked until YYYY-MM-DD"`（活动分日解锁，属正常待解锁，
    不是失败，别重试），任务链遍历 `Sequential_Tasks_1..7` 全部环。
 
+## 凭据自愈（run_daily.py，2026-11-11 实战验证）
+
+背景事故：refresh token 因服务端吊销/过期而 `invalid_grant`，令牌库 12 天续期
+失败无人发现，直到 access token 也彻底过期（全部接口 401），当日签到任务全挂。
+
+**始终用 `scripts/run_daily.py` 代替直接运行 workbuddy_daily.py**。它自动完成：
+
+1. 设 `WB_DAILY_NO_REAL_DESKTOP=1` 并透传参数运行主流程
+2. 检测输出中的失效特征（`401` / `invalid_grant` / `refresh token is invalid` / `Authorization Required`）
+3. 失效 → 调 `gen_tokens.py` 从本机客户端加密登录态重新提取令牌（不回显）→ 重试一次
+4. 重试仍失败或客户端未登录 → 退出码 2 并提示人工登录
+
+```bash
+python scripts/run_daily.py                    # 每日主流程（--gap 2.0 默认）
+python scripts/run_daily.py --query            # 只读试跑（带自愈）
+python scripts/run_daily.py --daily-dir <路径>  # 指定 WorkBuddy-Daily 目录
+```
+
+原理与边界：`invalid_grant` 表示 refresh token 已被服务端吊销，接口侧无解，
+唯一途径是客户端重新登录获得新 RT——因此自愈只覆盖「客户端在线、令牌库过期」
+这一最常见场景（实测：令牌库 12 天未更新后 AT 也过期，自愈一次性救回，连签未断）。
+客户端本身未登录时无法自愈，需人工。
+
 ## 定时任务提示词模板（可直接粘贴到 automation）
 
 > 核心原则：一个自动化承载全流程；提示词必须自包含（脚本绝对路径、环境变量、
 > 判断标准都写进去，因为定时执行时看不到本对话）。
 
 ```
-1. 主流程：WB_DAILY_NO_REAL_DESKTOP=1 python <WorkBuddy-Daily>/workbuddy_daily.py --gap 2.0
-   （托管 Python 绝对路径）。记录输出报告。
+1. 主流程：python <技能目录>/scripts/run_daily.py --daily-dir <WorkBuddy-Daily目录> --gap 2.0
+   （托管 Python 绝对路径）。run_daily.py 已内置凭据自愈：检测到 401/invalid_grant
+   时自动重新提取令牌并重试一次；仍失败或客户端未登录则报告「凭据失效，需人工登录」。
 2. PC 限定任务（task_desc 含「在 PC 客户端内」）：接口上报无法点亮（服务端校验
    真实客户端遥测），走 UI 自动化（见 SKILL「PC 限定任务流程」）；屏幕锁定则跳过并注明。
 3. 旅行：报告显示「已到达（待领取）」时运行
@@ -106,7 +131,7 @@ WB_DAILY_NO_REAL_DESKTOP=1 python WorkBuddy-Daily/workbuddy_daily.py --query
    能量不足 10 无法重派则记录，次日自动补。
 4. 核验：签到状态、各任务 completed/claimed、成长等级、真实余额（主套餐+加量包）
    与活动口径 total_credits 前后变化。
-5. 报告区分未完成原因：锁定中 / 需真实客户端 / 能量不足。
+5. 报告区分未完成原因：锁定中 / 需真实客户端 / 能量不足 / 凭据失效需人工登录。
 ```
 
 ## PC 限定任务流程（如「体验灵感功能」）
@@ -155,6 +180,8 @@ WB_DAILY_NO_REAL_DESKTOP=1 python WorkBuddy-Daily/workbuddy_daily.py --query
 
 ## 本技能脚本
 
+- `scripts/run_daily.py` — 带凭据自愈的主流程 runner：失效自动重新提取令牌并重试
 - `scripts/gen_tokens.py` — 从本机加密登录态生成令牌库（不回显 token）
 - `scripts/list_growth.py` — 列出全部成长任务状态/进度/深链
 - `scripts/ui_helper.py` — 客户端 UI 自动化辅助（DPI 感知：找窗口/激活/截图/点击/滚动）
+
