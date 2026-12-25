@@ -155,6 +155,30 @@ python scripts/run_daily.py --daily-dir <路径>  # 指定 WorkBuddy-Daily 目�
    单点崩溃（如 webchat 接口返回非 JSON）不再拖垮全流程
 4. 前述 3 个补丁（禁真实桌面模式 / 裸数组 / accept 三态）仍然必需
 
+**免打补丁捷径**：`scripts/workbuddy_daily_patched.py` 是已打满全部补丁的
+完整副本——直接用它覆盖 `WorkBuddy-Daily/workbuddy_daily.py` 即可，
+无需手动打补丁（适合新装与升级）。
+
+## 更新到最新版（已有安装的用户）
+
+把下面这段话整段发给自己的 WorkBuddy 即可：
+
+```text
+帮我更新 workbuddy-growth-auto 技能到最新版，严格按以下步骤执行：
+
+1. 进入技能目录 ~/.workbuddy/skills/workbuddy-growth-auto，
+   若是 git 克隆的则 git pull；否则从
+   https://github.com/ArimaKana7official/workbuddy-growth-auto 重新拉取覆盖
+   （保留本地 wb_refresh_tokens.json，它不在仓库里不受影响）。
+2. 阅读 SKILL.md 的「凭据体系与自愈」与「更新到最新版」两节（2026-12-24 大改版）。
+3. 用技能包 scripts/workbuddy_daily_patched.py 覆盖
+   WorkBuddy-Daily/workbuddy_daily.py（已打满全部补丁，无需手动打补丁）。
+4. 运行 scripts/wbipc_sign.py 验证 WBIPC 签到通道（客户端开着时应显示签到状态）。
+5. 运行 scripts/run_daily.py --query 验证整体链路。
+6. 汇报更新结果与验证输出。
+注意：全程不要把 wb_refresh_tokens.json 内容输出到对话。
+```
+
 ## 定时任务提示词模板（可直接粘贴到 automation）
 
 > 核心原则：一个自动化承载全流程；提示词必须自包含（脚本绝对路径、环境变量、
